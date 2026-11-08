@@ -9,6 +9,7 @@
 #   make pdk          fetch SKY130 (sky130_fd_sc_hd) std-cell liberty (once)
 #   make synth        Yosys synthesis to sky130hd: area (um^2) + logic depth
 #                     (LIBERTY=none for generic gates, CLK_PERIOD_NS=10)
+#   make synth-report re-print area/depth of the last synth for this config
 #   make show-config  print the active configuration
 #   make clean
 #
@@ -105,7 +106,7 @@ VL_FLAGS := --cc --exe --build -j $(NPROC) --top-module rmsnorm_top \
   -Wno-fatal \
   -CFLAGS "-O2 $(CFG_DEFINES) $(CXX_INC)"
 
-.PHONY: all sim run trace lint model synth pdk show-config clean clean-pdk lut
+.PHONY: all sim run trace lint model synth synth-report pdk show-config clean clean-pdk lut
 
 all: run
 
@@ -187,10 +188,19 @@ synth: $(RTL_SRCS) $(SYN_LIB)
 	  $(addprefix --param ,$(pairs)) $(if $(filter 1,$(SYNTH_BB_SRAM)),--define RMSNORM_SRAM_BLACKBOX) \
 	  $(if $(SYN_LIB),--liberty $(SYN_LIB) --clock-ps $(CLK_PS)) $(SYN_TIE)
 	$(YOSYS) -q -l $(SYN_DIR)/yosys.log -s $(SYN_YS)
-	@echo "---- area summary ($(SYN_DIR)/stat.txt) ----"
-	@grep -E "^=== |Number of cells|Chip area" $(SYN_DIR)/stat.txt || true
-	@echo "---- longest topological path ($(SYN_DIR)/ltp.txt) ----"
-	@grep -i "longest" $(SYN_DIR)/ltp.txt || true
+	@$(MAKE) --no-print-directory synth-report
+
+# Re-print the last synthesis results for this configuration (no re-run).
+synth-report:
+	@if [ ! -s $(SYN_DIR)/stat.txt ]; then \
+	  echo "No synthesis results in $(SYN_DIR)"; \
+	  echo "Run 'make synth' (check $(SYN_DIR)/yosys.log if it failed)."; exit 1; fi
+	@echo "==== synthesis results: $(SYN_DIR)"
+	@ls -1 $(SYN_DIR)
+	@echo "==== area / cells (stat.txt) ===="
+	@grep -iE "^=== |cells|chip area" $(SYN_DIR)/stat.txt | grep -viE "^ +[0-9.E+-]+ +sky130_" || cat $(SYN_DIR)/stat.txt
+	@echo "==== longest topological path (ltp.txt) ===="
+	@grep -i "longest" $(SYN_DIR)/ltp.txt || tail -n 3 $(SYN_DIR)/ltp.txt
 
 clean:
 	rm -rf build

@@ -67,7 +67,7 @@ tb/
   rmsnorm_host.h        "firmware driver": probe/configure/load/start/wait
   tb_main.cpp           CSR, directed and random tests
 build/<config-tag>/     all generated files, binaries, logs, CSVs
-  synth_sky130hd_10ns/  stat.txt (area), ltp.txt (depth), netlist.v, yosys.log
+  synth_sky130hd_10ns/  stat.txt (area), ltp.txt (depth), netlist.v, yosys.log  (make synth-report)
 build/pdk/              liberty with dont_use marks
 third_party/orfs/       fetched SKY130 platform files (git-ignored)
 ```
