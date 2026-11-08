@@ -49,6 +49,7 @@ module rmsnorm_rsqrt #(
   localparam int MantWidth = MantFrac + 2;                     // UQ2.MantFrac
   localparam int NormWidth = MsWidth + 1;                      // one guard bit on top
   localparam int IdxWidth  = $clog2(MsWidth);                  // leading-one index
+  localparam int PairWidth = MsWidth + (MsWidth % 2);          // even width for pair scan
   localparam int MulAWidth = (YWidth > MantWidth) ? YWidth : MantWidth;
   localparam int MulBWidth = YWidth + 1;                       // holds y, y^2, h
   localparam int MulPWidth = MulAWidth + MulBWidth;
@@ -98,28 +99,26 @@ module rmsnorm_rsqrt #(
   // ---------------------------------------------------------------------------
   // Normalisation (combinational, from operand_q)
   // ---------------------------------------------------------------------------
-  function automatic logic [IdxWidth-1:0] msb_index(input logic [MsWidth-1:0] val);
-    msb_index = '0;
-    for (int i = 0; i < MsWidth; i++) begin
-      if (val[i]) msb_index = IdxWidth'(i);
+  // Leading-one detection on bit *pairs*: returns the (even) index of the most
+  // significant non-zero pair, i.e. the leading-one index rounded down to even.
+  function automatic logic [IdxWidth-1:0] msb_pair_index(input logic [PairWidth-1:0] val);
+    msb_pair_index = '0;
+    for (int i = 0; i < PairWidth; i = i + 2) begin
+      if (val[i] | val[i+1]) msb_pair_index = IdxWidth'(i);
     end
   endfunction
 
-  logic [IdxWidth-1:0]        msb_idx;
-  logic [IdxWidth-1:0]        even_idx;   // msb index rounded down to even
+  logic [IdxWidth-1:0]        even_idx;   // leading-one index rounded down to even
   logic [IdxWidth-1:0]        norm_shamt;
-  logic [NormWidth-1:0]       norm_val;
   logic [MantWidth-1:0]       mant_norm;
   logic signed [ExpWidth-1:0] exp_norm;
 
   always_comb begin
-    msb_idx    = msb_index(operand_q);
-    even_idx   = {msb_idx[IdxWidth-1:1], 1'b0};
+    even_idx   = msb_pair_index(PairWidth'(operand_q));
     // Place bit 'even_idx' at position NormWidth-2 so the top two bits hold
-    // the integer part of m in [1, 4).
+    // the integer part of m in [1, 4); keep only the top MantWidth bits.
     norm_shamt = IdxWidth'(MsWidth - 1) - even_idx;
-    norm_val   = {1'b0, operand_q} << norm_shamt;
-    mant_norm  = norm_val[NormWidth-1 -: MantWidth];
+    mant_norm  = MantWidth'(({1'b0, operand_q} << norm_shamt) >> (NormWidth - MantWidth));
     // k = (even_idx - MsFrac) / 2  (exact: both even)
     exp_norm   = (ExpWidth'($signed({1'b0, even_idx})) - ExpWidth'(MsFrac)) >>> 1;
   end

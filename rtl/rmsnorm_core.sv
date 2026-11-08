@@ -405,9 +405,12 @@ module rmsnorm_core #(
   assign m_axis_tlast_o  = out_last_q;
 
 `ifndef SYNTHESIS
-  // Simple immediate assertions (Verilator: --assert)
-  always_ff @(posedge clk_i) begin
-    if (rst_ni) begin
+  // Simple immediate assertions (Verilator: --assert). Uses the same async
+  // reset form as the design flops so rst_ni is never used synchronously.
+  always_ff @(posedge clk_i or negedge rst_ni) begin
+    if (!rst_ni) begin
+      // nothing to check in reset
+    end else begin
       if (rsqrt_start && rsqrt_busy) $error("rmsnorm_core: rsqrt started while busy");
       if (state_q == StWait && rsqrt_valid && shift_total < 1)
         $error("rmsnorm_core: non-positive output shift %0d", shift_total);
