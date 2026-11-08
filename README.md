@@ -21,6 +21,9 @@ Prerequisites: Verilator ≥ 5.0, Yosys ≥ 0.30 (older releases may reject some
 SV casts), Python 3, and g++ (or clang++) with C++17.
 
 ```bash
+make flow                  # lint -> simulate -> synthesize (only if sim PASSED)
+make flow NR_ITERS=2       # same, for another configuration
+
 make model                 # C++ model accuracy sweep (no RTL needed)
 make run                   # build + run Verilator testbench (exit 1 on failure)
 make run SEED=42 RUN_ARGS=--random=50

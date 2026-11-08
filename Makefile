@@ -1,6 +1,7 @@
 # -----------------------------------------------------------------------------
 # RMSNorm ablation study - build flow
 #
+#   make flow         lint -> simulate -> (only if PASSED) synthesize   <-- start here
 #   make sim          build the Verilator testbench
 #   make run          build + run the testbench           (SEED=, RUN_ARGS=)
 #   make trace        build with VCD tracing + run        -> $(BUILD)/wave.vcd
@@ -106,9 +107,23 @@ VL_FLAGS := --cc --exe --build -j $(NPROC) --top-module rmsnorm_top \
   -Wno-fatal \
   -CFLAGS "-O2 $(CFG_DEFINES) $(CXX_INC)"
 
-.PHONY: all sim run trace lint model synth synth-report pdk show-config clean clean-pdk lut
+.PHONY: all flow sim run trace lint model synth synth-report pdk show-config clean clean-pdk lut
 
-all: run
+all: flow
+
+# One-command flow for a configuration: lint, simulate, and synthesize only if
+# the simulation passed. Knobs on the command line apply to every step, e.g.
+#   make flow NR_ITERS=2
+flow:
+	@echo "==== [1/3] lint ($(CFG_TAG))"
+	@$(MAKE) --no-print-directory lint
+	@echo "==== [2/3] simulate"
+	@$(MAKE) --no-print-directory run
+	@grep -q "TEST PASSED" $(BUILD)/sim.log || { echo "==== simulation FAILED - not synthesizing (see $(BUILD)/sim.log)"; exit 1; }
+	@echo "==== simulation PASSED"
+	@echo "==== [3/3] synthesize"
+	@$(MAKE) --no-print-directory synth
+	@echo "==== flow done: sim PASSED, synthesis results in $(SYN_DIR)"
 
 show-config:
 	@echo "CFG_TAG = $(CFG_TAG)"
