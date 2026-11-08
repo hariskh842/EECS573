@@ -22,6 +22,8 @@ def main():
     ap.add_argument("--liberty", default="", help="Liberty file; empty = generic gates")
     ap.add_argument("--clock-ps", type=int, default=0, help="ABC delay target in ps (0 = area-oriented)")
     ap.add_argument("--tie-cell", default="", help="'CELL HI_PORT LO_PORT' for constant ties")
+    ap.add_argument("--abc-driver", default="", help="driving cell for ABC timing (enables -constr)")
+    ap.add_argument("--abc-load", type=float, default=0.005, help="output load for ABC timing, liberty cap units")
     args = ap.parse_args()
 
     out_dir = os.path.dirname(os.path.abspath(args.out))
@@ -37,7 +39,16 @@ def main():
     s.append(f"synth -top {args.top}")
     if lib:
         s.append(f"dfflibmap -liberty {lib}")
-        s.append(f"abc -liberty {lib}" + (f" -D {args.clock_ps}" if args.clock_ps > 0 else ""))
+        abc = f"abc -liberty {lib}" + (f" -D {args.clock_ps}" if args.clock_ps > 0 else "")
+        if args.abc_driver:
+            # With a constraint file ABC also buffers, sizes gates and reports
+            # its timing estimate (stime -p) per module - same as ORFS.
+            constr = os.path.join(out_dir, "abc.constr")
+            os.makedirs(out_dir, exist_ok=True)
+            with open(constr, "w") as f:
+                f.write(f"set_driving_cell {args.abc_driver}\nset_load {args.abc_load}\n")
+            abc += f" -constr {constr}"
+        s.append(abc)
         s.append("setundef -zero")
         if args.tie_cell:
             cell, hi, lo = args.tie_cell.split()

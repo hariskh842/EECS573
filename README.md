@@ -34,6 +34,8 @@ make synth                 # Yosys -> sky130_fd_sc_hd: area in um^2 + logic dept
 make synth CLK_PERIOD_NS=5 # tighter ABC delay target
 make synth LIBERTY=none    # generic Yosys gates (cell counts only)
 make show-config
+make flow V=1              # show full tool command lines (quiet by default)
+NO_COLOR=1 make flow       # plain output (colors are only used on a terminal)
 
 # change any knob on the command line; each config has its own build dir
 make run NR_ITERS=2 LUT_ADDR_WIDTH=4
@@ -203,6 +205,15 @@ identical files. It uses the typical corner `sky130_fd_sc_hd__tt_025C_1v80.lib`
 3. `dfflibmap` (flip-flops become sky130 cells, e.g. `dfrtp` for the async active-low reset)
 4. `abc -liberty -D <CLK_PERIOD_NS·1000>` (logic mapped to sky130 cells with a delay target)
 5. `hilomap` (constants tied to `conb_1`), `stat -liberty` (area in µm²), `ltp` (depth in cells)
+
+ABC gets a constraint file (`buf_1` driver, 5 fF load, as in ORFS), so it also
+buffers and sizes gates and prints a per-module delay estimate. `make synth`
+ends with `scripts/synth_report.py`, which prints a table of cells, flops,
+area and share per module. It also prints the worst ABC delay and an
+estimated fmax (with ~0.5 ns allowed for flop clk-to-Q + setup), plus slack
+against `CLK_PERIOD_NS`. The same numbers go to `summary.json`, which
+`sweep.py` collects. ABC delay is per module with no wires or clock tree:
+treat it as an estimate, not sign-off timing.
 
 The row buffer and gamma memory stay black boxes by default (`SYNTH_BB_SRAM=1`),
 because a real chip would use SRAM macros. Report their capacity separately.

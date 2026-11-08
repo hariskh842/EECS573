@@ -12,6 +12,7 @@
 #                     (LIBERTY=none for generic gates, CLK_PERIOD_NS=10)
 #   make synth-report re-print area/depth of the last synth for this config
 #   make show-config  print the active configuration
+#   V=1               show full tool command lines;  NO_COLOR=1 disables colors
 #   make clean
 #
 # Every hardware knob below is passed identically to Verilator (-G), the C++
@@ -23,6 +24,17 @@
 
 SHELL       := /bin/bash
 .SHELLFLAGS := -o pipefail -c
+
+# Quiet by default: long tool command lines are hidden. `make V=1` shows them.
+V ?= 0
+Q := $(if $(filter 1,$(V)),,@)
+
+# Colored banners when stdout is a terminal (set NO_COLOR=1 to disable).
+#   $(call banner,<ansi code>,<text>)   - text must not contain commas
+banner = @if [ -t 1 ] && [ -z "$$NO_COLOR" ]; then printf '\033[$(1)m%s\033[0m\n' "$(2)"; else printf '%s\n' "$(2)"; fi
+C_HEAD := 1;36
+C_OK   := 1;32
+C_BAD  := 1;31
 
 # ---- hardware configuration (ablation knobs) --------------------------------
 DATA_WIDTH     ?= 16
@@ -115,15 +127,17 @@ all: flow
 # the simulation passed. Knobs on the command line apply to every step, e.g.
 #   make flow NR_ITERS=2
 flow:
-	@echo "==== [1/3] lint ($(CFG_TAG))"
+	$(call banner,$(C_HEAD),==== [1/3] lint   $(CFG_TAG))
 	@$(MAKE) --no-print-directory lint
-	@echo "==== [2/3] simulate"
+	$(call banner,$(C_HEAD),==== [2/3] simulate)
 	@$(MAKE) --no-print-directory run
-	@grep -q "TEST PASSED" $(BUILD)/sim.log || { echo "==== simulation FAILED - not synthesizing (see $(BUILD)/sim.log)"; exit 1; }
-	@echo "==== simulation PASSED"
-	@echo "==== [3/3] synthesize"
+	@grep -q "TEST PASSED" $(BUILD)/sim.log || { \
+	  if [ -t 1 ] && [ -z "$$NO_COLOR" ]; then printf '\033[1;31m%s\033[0m\n' "==== simulation FAILED - not synthesizing (see $(BUILD)/sim.log)"; \
+	  else echo "==== simulation FAILED - not synthesizing (see $(BUILD)/sim.log)"; fi; exit 1; }
+	$(call banner,$(C_OK),==== simulation PASSED)
+	$(call banner,$(C_HEAD),==== [3/3] synthesize   ($(LIB_TAG)))
 	@$(MAKE) --no-print-directory synth
-	@echo "==== flow done: sim PASSED, synthesis results in $(SYN_DIR)"
+	$(call banner,$(C_OK),==== flow done: lint clean / sim PASSED / synthesized)
 
 show-config:
 	@echo "CFG_TAG = $(CFG_TAG)"
@@ -145,20 +159,24 @@ TRACE_BIN := $(BUILD)/obj_trace/Vrmsnorm_top
 sim: $(SIM_BIN)
 
 $(SIM_BIN): $(RTL_SRCS) $(TB_SRCS) $(TB_HDRS)
-	$(VERILATOR) $(VL_FLAGS) $(VL_PARAMS) -Mdir $(BUILD)/obj $(RTL_SRCS) $(TB_SRCS)
+	$(call banner,$(C_HEAD),building simulator (verilator))
+	$(Q)$(VERILATOR) $(VL_FLAGS) $(VL_PARAMS) -Mdir $(BUILD)/obj $(RTL_SRCS) $(TB_SRCS) $(if $(filter 1,$(V)),,> $(BUILD)/verilator_build.log 2>&1 || { cat $(BUILD)/verilator_build.log; exit 1; })
 
 $(TRACE_BIN): $(RTL_SRCS) $(TB_SRCS) $(TB_HDRS)
 	$(VERILATOR) $(VL_FLAGS) --trace $(VL_PARAMS) -Mdir $(BUILD)/obj_trace $(RTL_SRCS) $(TB_SRCS)
 
 run: $(SIM_BIN)
-	cd $(BUILD) && $(SIM_BIN) --seed=$(SEED) --csv=$(BUILD)/results.csv $(RUN_ARGS) +verilator+rand+reset+2 +verilator+seed+$(SEED) | tee $(BUILD)/sim.log
+	$(Q)if [ -t 1 ] && [ -z "$$NO_COLOR" ]; then c=--color; else c=; fi; \
+	cd $(BUILD) && $(SIM_BIN) --seed=$(SEED) --csv=$(BUILD)/results.csv $$c $(RUN_ARGS) +verilator+rand+reset+2 +verilator+seed+$(SEED) | tee $(BUILD)/sim.log
 
 trace: $(TRACE_BIN)
 	cd $(BUILD) && $(TRACE_BIN) --trace --quick --seed=$(SEED) --vcd=$(BUILD)/wave.vcd --csv=$(BUILD)/results_trace.csv $(RUN_ARGS)
 	@echo "waveform: $(BUILD)/wave.vcd"
 
 lint: $(GEN)/rmsnorm_rsqrt_lut.sv
-	$(VERILATOR) --lint-only -Wall --top-module rmsnorm_top $(VL_PARAMS) $(RTL_SRCS)
+	$(Q)out=$$($(VERILATOR) --lint-only -Wall --top-module rmsnorm_top $(VL_PARAMS) $(RTL_SRCS) 2>&1); st=$$?; \
+	  echo "$$out" | grep -v -E "^- (V e r i l a t i o n|Verilator:)|^$$"; exit $$st
+	$(call banner,$(C_OK),lint clean (verilator -Wall))
 
 # ---- standalone model -------------------------------------------------------
 MODEL_BIN := $(BUILD)/model_sweep
@@ -173,24 +191,27 @@ $(MODEL_BIN): $(ROOT)/model/model_sweep.cpp $(wildcard $(ROOT)/model/*.h) $(GEN)
 pdk: $(SKY130_LIB)
 
 $(SKY130_LIB_SRC):
-	$(ROOT)/scripts/fetch_pdk.sh $(PDK_DIR) $(ORFS_REPO) $(ORFS_REV) sky130hd
+	$(Q)$(ROOT)/scripts/fetch_pdk.sh $(PDK_DIR) $(ORFS_REPO) $(ORFS_REV) sky130hd
 
 $(SKY130_LIB): $(SKY130_LIB_SRC) $(ROOT)/scripts/mark_dont_use.py
 	@mkdir -p $(dir $@)
-	$(PYTHON) $(ROOT)/scripts/mark_dont_use.py --in $< --out $@ \
+	$(Q)$(PYTHON) $(ROOT)/scripts/mark_dont_use.py --in $< --out $@ \
 	  --pattern 'sky130_fd_sc_hd__probe' --pattern 'sky130_fd_sc_hd__lpflow_'
 
 # ---- Yosys ------------------------------------------------------------------
 ifeq ($(LIBERTY),none)
   SYN_LIB :=
   LIB_TAG := generic
+  LIB_DESC := generic Yosys gates
 else ifeq ($(LIBERTY),$(SKY130_LIB))
   SYN_LIB := $(SKY130_LIB)
   LIB_TAG := sky130hd_$(CLK_PERIOD_NS)ns
-  SYN_TIE := --tie-cell "$(SKY130_TIE)"
+  LIB_DESC := sky130_fd_sc_hd  TT 25C 1.8V  target $(CLK_PERIOD_NS) ns
+  SYN_TIE := --tie-cell "$(SKY130_TIE)" --abc-driver sky130_fd_sc_hd__buf_1 --abc-load 0.005
 else
   SYN_LIB := $(LIBERTY)
   LIB_TAG := $(basename $(notdir $(LIBERTY)))_$(CLK_PERIOD_NS)ns
+  LIB_DESC := $(notdir $(LIBERTY))  target $(CLK_PERIOD_NS) ns
 endif
 
 SYN_DIR := $(BUILD)/synth_$(LIB_TAG)
@@ -199,23 +220,17 @@ CLK_PS  := $(shell awk 'BEGIN{printf "%d", $(CLK_PERIOD_NS)*1000}')
 
 synth: $(RTL_SRCS) $(SYN_LIB)
 	@mkdir -p $(SYN_DIR)
-	$(PYTHON) $(ROOT)/scripts/gen_yosys_script.py --out $(SYN_YS) --src $(RTL_SRCS) \
+	$(Q)$(PYTHON) $(ROOT)/scripts/gen_yosys_script.py --out $(SYN_YS) --src $(RTL_SRCS) \
 	  $(addprefix --param ,$(pairs)) $(if $(filter 1,$(SYNTH_BB_SRAM)),--define RMSNORM_SRAM_BLACKBOX) \
 	  $(if $(SYN_LIB),--liberty $(SYN_LIB) --clock-ps $(CLK_PS)) $(SYN_TIE)
-	$(YOSYS) -q -l $(SYN_DIR)/yosys.log -s $(SYN_YS)
+	$(call banner,$(C_HEAD),running yosys -> $(SYN_DIR)/yosys.log)
+	$(Q)$(YOSYS) -q -l $(SYN_DIR)/yosys.log -s $(SYN_YS) || { echo "yosys failed - see $(SYN_DIR)/yosys.log"; exit 1; }
 	@$(MAKE) --no-print-directory synth-report
 
 # Re-print the last synthesis results for this configuration (no re-run).
 synth-report:
-	@if [ ! -s $(SYN_DIR)/stat.txt ]; then \
-	  echo "No synthesis results in $(SYN_DIR)"; \
-	  echo "Run 'make synth' (check $(SYN_DIR)/yosys.log if it failed)."; exit 1; fi
-	@echo "==== synthesis results: $(SYN_DIR)"
-	@ls -1 $(SYN_DIR)
-	@echo "==== area / cells (stat.txt) ===="
-	@grep -iE "^=== |cells|chip area" $(SYN_DIR)/stat.txt | grep -viE "^ +[0-9.E+-]+ +sky130_" || cat $(SYN_DIR)/stat.txt
-	@echo "==== logic depth, register-to-register, in cells (ltp.txt) ===="
-	@grep "Longest topological path" $(SYN_DIR)/ltp.txt || tail -n 3 $(SYN_DIR)/ltp.txt
+	@$(PYTHON) $(ROOT)/scripts/synth_report.py --dir $(SYN_DIR) --clock-ns $(if $(SYN_LIB),$(CLK_PERIOD_NS),0) \
+	  --tag $(CFG_TAG) --lib "$(LIB_DESC)"
 
 clean:
 	rm -rf build

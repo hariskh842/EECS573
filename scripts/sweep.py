@@ -13,6 +13,7 @@ Example:
 import argparse
 import csv
 import itertools
+import json
 import os
 import re
 import subprocess
@@ -60,22 +61,18 @@ def summarize_sim(bdir, ok):
 
 
 def summarize_synth(sdir):
-    path = os.path.join(sdir, "stat.txt")
-    res = {}
-    if os.path.exists(path):
-        txt = open(path).read()
-        # old Yosys: "Number of cells: N"; new Yosys: "  N  <area> cells"
-        cells = re.findall(r"Number of cells:\s+(\d+)", txt) or re.findall(r"^\s*(\d+)\s+[\d.E+-]+\s+cells\s*$", txt, re.M)
-        area = re.findall(r"Chip area for (?:top )?module.*?:\s+([\d.]+)", txt)
-        if cells:
-            res["synth_cells_top"] = cells[-1]
-        if area:
-            res["synth_area_top"] = area[-1]
-    ltp = os.path.join(sdir, "ltp.txt")
-    if os.path.exists(ltp):
-        m = re.search(r"Longest topological path.*?\(length=(\d+)\)", open(ltp).read())
-        if m:
-            res["synth_ltp"] = m.group(1)
+    """Read summary.json written by scripts/synth_report.py (via make synth)."""
+    path = os.path.join(sdir, "summary.json")
+    if not os.path.exists(path):
+        return {}
+    d = json.load(open(path))
+    res = {"synth_area_um2": f"{d['area_um2']:.1f}", "synth_cells": d["cells"], "synth_flops": d["flops"],
+           "synth_ltp": d.get("ltp")}
+    for name, m in d.get("modules", {}).items():
+        res[f"area_{name}"] = f"{m['area']:.1f}"
+    if d.get("crit_comb_ns") is not None:
+        res.update(synth_crit_ns=f"{d['crit_comb_ns']:.3f}", synth_fmax_mhz=f"{d['fmax_mhz']:.1f}",
+                   synth_crit_module=d["crit_module"])
     return res
 
 

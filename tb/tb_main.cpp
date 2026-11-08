@@ -29,6 +29,17 @@
 using namespace rmsnorm;
 
 // -----------------------------------------------------------------------------
+// Terminal colors (enabled with --color; the Makefile passes it on a TTY)
+// -----------------------------------------------------------------------------
+static bool g_color = false;
+static const char* col(const char* code) { return g_color ? code : ""; }
+#define C_RST  col("\033[0m")
+#define C_HEAD col("\033[1;36m")
+#define C_OK   col("\033[1;32m")
+#define C_BAD  col("\033[1;31m")
+#define C_DIM  col("\033[2m")
+
+// -----------------------------------------------------------------------------
 // Options
 // -----------------------------------------------------------------------------
 struct Options {
@@ -36,6 +47,7 @@ struct Options {
   int num_random = 12;
   bool quick = false;
   bool trace = false;
+  bool color = false;
   std::string csv = "results.csv";
   std::string vcd = "wave.vcd";
 };
@@ -48,6 +60,7 @@ static Options parse_args(int argc, char** argv) {
     else if (!strncmp(a, "--random=", 9)) o.num_random = atoi(a + 9);
     else if (!strcmp(a, "--quick")) o.quick = true;
     else if (!strcmp(a, "--trace")) o.trace = true;
+    else if (!strcmp(a, "--color")) o.color = true;
     else if (!strncmp(a, "--csv=", 6)) o.csv = a + 6;
     else if (!strncmp(a, "--vcd=", 6)) o.vcd = a + 6;
   }
@@ -63,7 +76,7 @@ struct Checker {
     ++checks;
     if (!cond) {
       ++failures;
-      fprintf(stderr, "  [FAIL] %s\n", what.c_str());
+      fprintf(stderr, "  %s[FAIL]%s %s\n", C_BAD, C_RST, what.c_str());
     }
     return cond;
   }
@@ -144,7 +157,7 @@ static bool run_job(Env& e, const JobCase& jc) {
       if (k >= beats.size()) break;
       if (beats[k].data != yq[i]) {
         if (mismatches < 8)
-          fprintf(stderr, "  [MISMATCH] %s row %d elem %d: x=%d g=%d hw=%d model=%d\n", jc.name.c_str(), r, i,
+          fprintf(stderr, "  %s[MISMATCH]%s %s row %d elem %d: x=%d g=%d hw=%d model=%d\n", C_BAD, C_RST, jc.name.c_str(), r, i,
                   jc.rows[r][i], jc.gamma[i], beats[k].data, yq[i]);
         ++mismatches;
       }
@@ -161,7 +174,7 @@ static bool run_job(Env& e, const JobCase& jc) {
   const bool pass = (e.chk.failures == fails_before);
   printf("  %-28s N=%-5d rows=%-3d cyc=%-7u cyc/row=%-7.1f max|e|=%-7.3f rmse=%-7.4f SNR=%6.2fdB  %s\n",
          jc.name.c_str(), len, nrows, hw_cycles, double(hw_cycles) / nrows, st.max_abs, st.rmse(), st.snr_db(),
-         pass ? "PASS" : "FAIL");
+         pass ? (std::string(C_OK) + "PASS" + C_RST).c_str() : (std::string(C_BAD) + "FAIL" + C_RST).c_str());
   if (e.csv)
     fprintf(e.csv, "%s,%d,%d,%u,%" PRIu64 ",%.6f,%.6f,%.6f,%.4f,%" PRIu64 ",%" PRIu64 ",%d\n", jc.name.c_str(), len,
             nrows, hw_cycles, wall, st.max_abs, st.rmse(), st.bias(), st.snr_db(), st.n_sat_ref, mismatches, pass);
@@ -172,7 +185,7 @@ static bool run_job(Env& e, const JobCase& jc) {
 // Register-interface tests
 // -----------------------------------------------------------------------------
 static void test_csr(Env& e) {
-  printf("[csr]\n");
+  printf("%s[csr]%s\n", C_HEAD, C_RST);
   bool err = false;
   const std::string probe = e.host.probe();
   e.chk.expect(probe.empty(), "probe: " + (probe.empty() ? e.host.hw_desc() : probe));
@@ -231,6 +244,7 @@ static void test_csr(Env& e) {
 // -----------------------------------------------------------------------------
 int main(int argc, char** argv) {
   const Options opt = parse_args(argc, argv);
+  g_color = opt.color;
   RmsCfg cfg;
   std::mt19937_64 rng(opt.seed);
 
@@ -254,7 +268,7 @@ int main(int argc, char** argv) {
     test_csr(env);
 
     // ---------------- directed ----------------
-    printf("[directed]\n");
+    printf("%s[directed]%s\n", C_HEAD, C_RST);
     const int n_small = std::min(64, cfg.max_len);
     const int n_mid = std::min(256, cfg.max_len);
     auto row_of = [](int n, int32_t v) { return std::vector<int32_t>(n, v); };
@@ -308,7 +322,7 @@ int main(int argc, char** argv) {
     for (auto& jc : directed) run_job(env, jc);
 
     // ---------------- random ----------------
-    printf("[random]\n");
+    printf("%s[random]%s\n", C_HEAD, C_RST);
     const Dist dists[] = {Dist::Uniform, Dist::Gauss, Dist::Outlier, Dist::Tiny};
     std::uniform_int_distribution<int> len_dist(1, cfg.max_len);
     std::uniform_int_distribution<int> rows_dist(1, opt.quick ? 2 : 6);
@@ -335,6 +349,6 @@ int main(int argc, char** argv) {
 
   printf("\n%d checks, %d failures, %" PRIu64 " cycles, %" PRIu64 " APB transfers\n", chk.checks, chk.failures,
          sim.cycle(), apb.num_transfers());
-  printf("%s\n", chk.failures ? "*** TEST FAILED ***" : "*** TEST PASSED ***");
+  printf("%s%s%s\n", chk.failures ? C_BAD : C_OK, chk.failures ? "*** TEST FAILED ***" : "*** TEST PASSED ***", C_RST);
   return chk.failures ? 1 : 0;
 }
