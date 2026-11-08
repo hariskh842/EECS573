@@ -64,7 +64,8 @@ def summarize_synth(sdir):
     res = {}
     if os.path.exists(path):
         txt = open(path).read()
-        cells = re.findall(r"Number of cells:\s+(\d+)", txt)
+        # old Yosys: "Number of cells: N"; new Yosys: "  N  <area> cells"
+        cells = re.findall(r"Number of cells:\s+(\d+)", txt) or re.findall(r"^\s*(\d+)\s+[\d.E+-]+\s+cells\s*$", txt, re.M)
         area = re.findall(r"Chip area for (?:top )?module.*?:\s+([\d.]+)", txt)
         if cells:
             res["synth_cells_top"] = cells[-1]

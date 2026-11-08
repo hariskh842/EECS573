@@ -214,8 +214,8 @@ synth-report:
 	@ls -1 $(SYN_DIR)
 	@echo "==== area / cells (stat.txt) ===="
 	@grep -iE "^=== |cells|chip area" $(SYN_DIR)/stat.txt | grep -viE "^ +[0-9.E+-]+ +sky130_" || cat $(SYN_DIR)/stat.txt
-	@echo "==== longest topological path (ltp.txt) ===="
-	@grep -i "longest" $(SYN_DIR)/ltp.txt || tail -n 3 $(SYN_DIR)/ltp.txt
+	@echo "==== logic depth, register-to-register, in cells (ltp.txt) ===="
+	@grep "Longest topological path" $(SYN_DIR)/ltp.txt || tail -n 3 $(SYN_DIR)/ltp.txt
 
 clean:
 	rm -rf build

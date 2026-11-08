@@ -47,8 +47,19 @@ def main():
     else:
         s.append(f"tee -o {out_dir}/stat.txt stat")
     s.append(f"write_verilog -noattr -noexpr {out_dir}/netlist.v")
+    # Logic depth: on a throw-away flattened copy, cut the design at every
+    # sequential element so ltp measures register-to-register depth. ltp only
+    # recognises Yosys' internal FF types, so mapped liberty flops/latches and
+    # the SRAM black boxes are deleted explicitly (otherwise they look like
+    # combinational gates and every feedback path is reported as a loop).
+    s.append("design -save mapped")
     s.append("flatten")
-    s.append(f"tee -o {out_dir}/ltp.txt ltp -noff")
+    cut = ["t:*rmsnorm_sram*"]
+    if lib:
+        cut += ["t:*__df*", "t:*__edf*", "t:*__sdf*", "t:*__dl*"]
+    s.append("delete " + " ".join(cut))
+    s.append(f"tee -o {out_dir}/ltp.txt ltp" + ("" if lib else " -noff"))
+    s.append("design -load mapped")
 
     os.makedirs(out_dir, exist_ok=True)
     with open(args.out, "w") as f:
