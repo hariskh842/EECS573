@@ -5,7 +5,7 @@ A parameterized SystemVerilog RMSNorm accelerator with:
 - a **host-CPU testbench** that drives the unit through a real bus protocol,
 - a **bit-exact C++ golden model** plus a double-precision reference,
 - a **Verilator** simulation flow, and
-- a **Yosys** synthesis flow,
+- a **Yosys** synthesis flow mapped to the **SkyWater SKY130** standard cells (`sky130_fd_sc_hd`),
 
 all driven from one Makefile where each ablation knob is a single variable.
 
@@ -26,8 +26,10 @@ make run                   # build + run Verilator testbench (exit 1 on failure)
 make run SEED=42 RUN_ARGS=--random=50
 make trace                 # VCD in build/<cfg>/wave.vcd (open with GTKWave/Surfer)
 make lint                  # verilator -Wall
-make synth                 # Yosys generic-gate area + logic depth
-make synth LIBERTY=/path/to/nangate45.lib   # real std-cell mapping
+make pdk                   # once: fetch the SKY130 cell library (~24 MB, git-ignored)
+make synth                 # Yosys -> sky130_fd_sc_hd: area in um^2 + logic depth
+make synth CLK_PERIOD_NS=5 # tighter ABC delay target
+make synth LIBERTY=none    # generic Yosys gates (cell counts only)
 make show-config
 
 # change any knob on the command line; each config has its own build dir
@@ -50,6 +52,9 @@ rtl/
 scripts/
   gen_rsqrt_lut.py      generates the seed LUT as SV *and* C++ (one source)
   sweep.py              ablation sweep driver
+  fetch_pdk.sh          pinned sparse fetch of the sky130hd platform (OpenROAD-flow-scripts)
+  mark_dont_use.py      marks probe/lpflow cells dont_use in a copy of the liberty
+  gen_yosys_script.py   writes the Yosys script for a configuration
 model/
   rmsnorm_cfg.h         config struct fed by -D from the Makefile
   rmsnorm_model.h       bit-exact model, float reference, error metrics
@@ -62,6 +67,9 @@ tb/
   rmsnorm_host.h        "firmware driver": probe/configure/load/start/wait
   tb_main.cpp           CSR, directed and random tests
 build/<config-tag>/     all generated files, binaries, logs, CSVs
+  synth_sky130hd_10ns/  stat.txt (area), ltp.txt (depth), netlist.v, yosys.log
+build/pdk/              liberty with dont_use marks
+third_party/orfs/       fetched SKY130 platform files (git-ignored)
 ```
 
 ---
@@ -173,6 +181,31 @@ Tests:
 `build/<cfg>/results.csv` holds per-test cycles plus error vs. the float
 reference: max |e| in LSB, RMSE in LSB, bias, and SNR in dB. This is the
 ablation data.
+
+---
+
+## Synthesis (SKY130)
+
+`make pdk` fetches `flow/platforms/sky130hd` from
+[OpenROAD-flow-scripts](https://github.com/The-OpenROAD-Project/OpenROAD-flow-scripts)
+at a pinned commit (`ORFS_REV` in the Makefile), so the whole team uses
+identical files. It uses the typical corner `sky130_fd_sc_hd__tt_025C_1v80.lib`
+(TT, 25 °C, 1.8 V) and writes a copy with the 36 probe and `lpflow`
+(multi-power-domain) cells marked `dont_use`, the same list ORFS uses.
+
+`make synth` then runs:
+
+1. `read_liberty -lib`, `read_verilog -sv`, `hierarchy -chparam ...` (the same knobs as simulation)
+2. `synth` (generic optimization, kept hierarchical so area is reported per module)
+3. `dfflibmap` (flip-flops become sky130 cells, e.g. `dfrtp` for the async active-low reset)
+4. `abc -liberty -D <CLK_PERIOD_NS·1000>` (logic mapped to sky130 cells with a delay target)
+5. `hilomap` (constants tied to `conb_1`), `stat -liberty` (area in µm²), `ltp` (depth in cells)
+
+The row buffer and gamma memory stay black boxes by default (`SYNTH_BB_SRAM=1`),
+because a real chip would use SRAM macros. Report their capacity separately.
+`ltp` counts cells along the deepest path and is not a timing number. Real
+delay and slack need static timing analysis (OpenSTA) on `netlist.v` with the
+same liberty, which is not set up yet.
 
 ---
 

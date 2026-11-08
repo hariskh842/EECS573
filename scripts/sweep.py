@@ -5,7 +5,7 @@ Each configuration is built in its own build/<tag>/ directory by the Makefile.
 Steps per configuration (select with --steps):
   model : C++ fixed-point model vs float reference (fast, no RTL)
   sim   : Verilator testbench (bit-exact check + accuracy + cycles)
-  synth : Yosys area / logic-depth
+  synth : Yosys area (sky130hd um^2) / logic-depth
 
 Example:
   scripts/sweep.py --steps model,sim --knob NR_ITERS=0,1,2 --knob LUT_ADDR_WIDTH=3,4,6
@@ -26,10 +26,11 @@ def make(target, cfg, extra=()):
     return subprocess.run(args, capture_output=True, text=True)
 
 
-def build_dir(cfg):
+def config_dirs(cfg):
     out = make("show-config", cfg).stdout
-    m = re.search(r"BUILD\s*=\s*(\S+)", out)
-    return m.group(1)
+    bdir = re.search(r"BUILD\s*=\s*(\S+)", out).group(1)
+    sdir = re.search(r"SYN_DIR\s*=\s*(\S+)", out).group(1)
+    return bdir, sdir
 
 
 def read_csv(path):
@@ -58,8 +59,8 @@ def summarize_sim(bdir, ok):
     return res
 
 
-def summarize_synth(bdir):
-    path = os.path.join(bdir, "synth", "stat.txt")
+def summarize_synth(sdir):
+    path = os.path.join(sdir, "stat.txt")
     res = {}
     if os.path.exists(path):
         txt = open(path).read()
@@ -69,7 +70,7 @@ def summarize_synth(bdir):
             res["synth_cells_top"] = cells[-1]
         if area:
             res["synth_area_top"] = area[-1]
-    ltp = os.path.join(bdir, "synth", "ltp.txt")
+    ltp = os.path.join(sdir, "ltp.txt")
     if os.path.exists(ltp):
         m = re.search(r"Longest topological path.*?\(length=(\d+)\)", open(ltp).read())
         if m:
@@ -96,7 +97,7 @@ def main():
         cfg = dict(zip(names, combo))
         tag = " ".join(f"{k}={v}" for k, v in cfg.items()) or "(default)"
         print(f"== {tag}", flush=True)
-        bdir = build_dir(cfg)
+        bdir, sdir = config_dirs(cfg)
         row = dict(cfg)
         if "model" in steps:
             r = make("model", cfg)
@@ -112,7 +113,7 @@ def main():
             r = make("synth", cfg)
             if r.returncode:
                 print(r.stdout[-2000:], r.stderr[-2000:], file=sys.stderr)
-            row.update(summarize_synth(bdir))
+            row.update(summarize_synth(sdir))
         print("   ", {k: v for k, v in row.items() if k not in cfg}, flush=True)
         results.append(row)
 
