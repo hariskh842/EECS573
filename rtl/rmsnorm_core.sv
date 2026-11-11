@@ -200,7 +200,11 @@ module rmsnorm_core #(
   // ---------------------------------------------------------------------------
   // Reciprocal square root
   // ---------------------------------------------------------------------------
+`ifdef RMSNORM_RSQRT_QUAKE
+  rmsnorm_rsqrt_quake #(
+`else
   rmsnorm_rsqrt #(
+`endif
     .MsWidth      (MsWidth),
     .MsFrac       (MsFrac),
     .MantFrac     (MantFrac),

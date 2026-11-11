@@ -94,6 +94,47 @@ inline RsqrtOut rsqrt_fixed(uint64_t u, const RmsCfg& c) {
   return {static_cast<uint32_t>(y), k, false};
 }
 
+// Quake-style alternative with the same fixed-point interface as rsqrt_fixed.
+// The normalised input is encoded as IEEE-754 single precision, the classic
+// 0x5f3759df seed is applied, and c.nr_iters fixed-point Newton steps follow.
+inline RsqrtOut rsqrt_quake_fixed(uint64_t u, const RmsCfg& c) {
+  if (u == 0) return {0, 0, true};
+
+  const int msb      = 63 - __builtin_clzll(u);
+  const int even_idx = msb & ~1;
+  const int k        = (even_idx - c.ms_frac) / 2;
+
+  // m is UQ2.mant_frac, normalised to [1,4), as in the RTL.
+  const uint64_t m = (even_idx >= c.mant_frac) ? (u >> (even_idx - c.mant_frac))
+                                                : (u << (c.mant_frac - even_idx));
+  uint32_t x_bits = (m & (uint64_t{1} << (c.mant_frac + 1)))
+                        ? (uint32_t{128} << 23) : (uint32_t{127} << 23);
+  const uint64_t frac_mask = (uint64_t{1} << c.mant_frac) - 1;
+  const uint32_t frac = (c.mant_frac <= 23)
+                            ? static_cast<uint32_t>((m & frac_mask) << (23 - c.mant_frac))
+                            : static_cast<uint32_t>((m & frac_mask) >> (c.mant_frac - 23));
+  x_bits |= frac;
+  const uint32_t seed_bits = 0x5f3759dfu - (x_bits >> 1);
+
+  const int seed_exp = static_cast<int>((seed_bits >> 23) & 0xff) - 127;
+  const uint64_t seed_sig = (uint64_t{1} << 23) | (seed_bits & 0x7fffffu);
+  const int seed_shift = seed_exp - 23 + c.y_frac;
+  uint64_t y = (seed_shift >= 0) ? (seed_sig << seed_shift) : (seed_sig >> -seed_shift);
+
+  const uint64_t y_max = (uint64_t{1} << c.y_width()) - 1;
+  const uint64_t three = uint64_t{3} << c.y_frac;
+  for (int it = 0; it < c.nr_iters; ++it) {
+    const uint64_t y2 = static_cast<uint64_t>((static_cast<u128>(y) * y) >> c.y_frac);
+    const uint64_t t = static_cast<uint64_t>((static_cast<u128>(m) * y2) >> c.mant_frac);
+    const uint64_t h = (uint64_t{3} << (c.y_frac - 1)) - (t >> 1);
+    const uint64_t yn = static_cast<uint64_t>((static_cast<u128>(y) * h) >> c.y_frac);
+    y = std::min(yn, y_max);
+  }
+  return {static_cast<uint32_t>(y), k, false};
+}
+
+using RsqrtFn = RsqrtOut (*)(uint64_t, const RmsCfg&);
+
 // ---------------------------------------------------------------------------
 // Bit-exact RMSNorm of one row (mirrors rmsnorm_core.sv)
 // ---------------------------------------------------------------------------
@@ -107,7 +148,12 @@ struct RowTrace {      // intermediate values, handy for debug / ablation
 inline std::vector<int32_t> rmsnorm_fixed(const std::vector<int32_t>& x,
                                           const std::vector<int32_t>& gamma,
                                           uint32_t inv_len, uint32_t eps,
-                                          const RmsCfg& c, RowTrace* trace = nullptr) {
+                                          const RmsCfg& c, RowTrace* trace = nullptr,
+#if CFG_RSQRT_QUAKE
+                                          RsqrtFn rsqrt_fn = rsqrt_quake_fixed) {
+#else
+                                          RsqrtFn rsqrt_fn = rsqrt_fixed) {
+#endif
   RowTrace tr;
   for (int32_t xi : x) tr.acc += static_cast<uint64_t>(int64_t{xi} * int64_t{xi});
 
@@ -115,7 +161,7 @@ inline std::vector<int32_t> rmsnorm_fixed(const std::vector<int32_t>& x,
   const uint64_t ms_mask = (uint64_t{1} << c.ms_width()) - 1;
   tr.ms = (static_cast<uint64_t>(prod >> (RmsCfg::kInvLenFrac - c.ms_frac)) + eps) & ms_mask;
 
-  tr.rs    = rsqrt_fixed(tr.ms, c);
+  tr.rs    = rsqrt_fn(tr.ms, c);
   tr.shift = c.shift_base() + tr.rs.exp;
   if (tr.shift < 1) throw std::runtime_error("model: non-positive output shift");
 

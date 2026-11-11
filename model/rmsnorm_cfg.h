@@ -40,6 +40,9 @@
 #ifndef CFG_NR_ITERS
 #define CFG_NR_ITERS 1
 #endif
+#ifndef CFG_RSQRT_QUAKE
+#define CFG_RSQRT_QUAKE 0
+#endif
 // Host-side interpretation of the integer input: x_real = x_int * 2^-IN_FRAC.
 // Not a hardware parameter (RMSNorm is scale invariant); only affects how the
 // host converts a real-valued epsilon into the EPS register.

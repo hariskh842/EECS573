@@ -20,6 +20,7 @@
 # its own directory, so sweeps never clobber each other:
 #
 #   make run NR_ITERS=2 LUT_ADDR_WIDTH=4
+#   make run RSQRT_ALGO=quake
 # -----------------------------------------------------------------------------
 
 SHELL       := /bin/bash
@@ -49,6 +50,14 @@ Y_FRAC         ?= 15
 LUT_ADDR_WIDTH ?= 6
 NR_ITERS       ?= 1
 LUT_POLICY     ?= mid
+RSQRT_ALGO     ?= lut
+
+ifeq ($(filter $(RSQRT_ALGO),lut quake),)
+  $(error RSQRT_ALGO must be 'lut' or 'quake' (got '$(RSQRT_ALGO)'))
+endif
+RSQRT_QUAKE := $(if $(filter quake,$(RSQRT_ALGO)),1,0)
+RSQRT_VL_DEFINE := $(if $(filter 1,$(RSQRT_QUAKE)),-DRMSNORM_RSQRT_QUAKE,)
+RSQRT_YS_DEFINE := $(if $(filter 1,$(RSQRT_QUAKE)),--define RMSNORM_RSQRT_QUAKE,)
 
 # ---- testbench-only ---------------------------------------------------------
 IN_FRAC        ?= 8
@@ -83,7 +92,7 @@ CLK_PERIOD_NS ?= 10
 SYNTH_BB_SRAM ?= 1
 
 # -----------------------------------------------------------------------------
-CFG_TAG := dw$(DATA_WIDTH)_gw$(GAMMA_WIDTH)gf$(GAMMA_FRAC)_ow$(OUT_WIDTH)of$(OUT_FRAC)_len$(MAX_LEN)_ms$(MS_FRAC)_mf$(MANT_FRAC)_yf$(Y_FRAC)_lut$(LUT_ADDR_WIDTH)$(LUT_POLICY)_nr$(NR_ITERS)
+CFG_TAG := dw$(DATA_WIDTH)_gw$(GAMMA_WIDTH)gf$(GAMMA_FRAC)_ow$(OUT_WIDTH)of$(OUT_FRAC)_len$(MAX_LEN)_ms$(MS_FRAC)_mf$(MANT_FRAC)_yf$(Y_FRAC)_lut$(LUT_ADDR_WIDTH)$(LUT_POLICY)_nr$(NR_ITERS)_rsqrt$(RSQRT_ALGO)
 ROOT    := $(abspath .)
 BUILD   := $(ROOT)/build/$(CFG_TAG)
 GEN     := $(BUILD)/gen
@@ -92,6 +101,7 @@ RTL_SRCS := \
   $(ROOT)/rtl/rmsnorm_pkg.sv \
   $(GEN)/rmsnorm_rsqrt_lut.sv \
   $(ROOT)/rtl/rmsnorm_rsqrt.sv \
+  $(ROOT)/rtl/rmsnorm_rsqrt_quake.sv \
   $(ROOT)/rtl/rmsnorm_sram.sv \
   $(ROOT)/rtl/rmsnorm_csr.sv \
   $(ROOT)/rtl/rmsnorm_core.sv \
@@ -110,12 +120,14 @@ CFG_DEFINES := \
   -DCFG_DATA_WIDTH=$(DATA_WIDTH) -DCFG_GAMMA_WIDTH=$(GAMMA_WIDTH) -DCFG_GAMMA_FRAC=$(GAMMA_FRAC) \
   -DCFG_OUT_WIDTH=$(OUT_WIDTH) -DCFG_OUT_FRAC=$(OUT_FRAC) -DCFG_MAX_LEN=$(MAX_LEN) \
   -DCFG_MS_FRAC=$(MS_FRAC) -DCFG_MANT_FRAC=$(MANT_FRAC) -DCFG_Y_FRAC=$(Y_FRAC) \
-  -DCFG_LUT_ADDR_WIDTH=$(LUT_ADDR_WIDTH) -DCFG_NR_ITERS=$(NR_ITERS) -DCFG_IN_FRAC=$(IN_FRAC)
+  -DCFG_LUT_ADDR_WIDTH=$(LUT_ADDR_WIDTH) -DCFG_NR_ITERS=$(NR_ITERS) -DCFG_IN_FRAC=$(IN_FRAC) \
+  -DCFG_RSQRT_QUAKE=$(RSQRT_QUAKE)
 
 CXX_INC := -I$(ROOT)/tb -I$(ROOT)/model -I$(GEN)
 
 VL_FLAGS := --cc --exe --build -j $(NPROC) --top-module rmsnorm_top \
   --assert --x-assign unique --x-initial unique \
+  $(RSQRT_VL_DEFINE) \
   -Wno-fatal \
   -CFLAGS "-O2 $(CFG_DEFINES) $(CXX_INC)"
 
@@ -142,6 +154,7 @@ flow:
 show-config:
 	@echo "CFG_TAG = $(CFG_TAG)"
 	@echo "BUILD   = $(BUILD)"
+	@echo "RSQRT_ALGO = $(RSQRT_ALGO)"
 	@echo "params  = $(pairs)"
 	@echo "LIBERTY = $(LIBERTY)"
 	@echo "SYN_DIR = $(SYN_DIR)"
@@ -174,7 +187,7 @@ trace: $(TRACE_BIN)
 	@echo "waveform: $(BUILD)/wave.vcd"
 
 lint: $(GEN)/rmsnorm_rsqrt_lut.sv
-	$(Q)out=$$($(VERILATOR) --lint-only -Wall --top-module rmsnorm_top $(VL_PARAMS) $(RTL_SRCS) 2>&1); st=$$?; \
+	$(Q)out=$$($(VERILATOR) --lint-only -Wall --top-module rmsnorm_top $(RSQRT_VL_DEFINE) $(VL_PARAMS) $(RTL_SRCS) 2>&1); st=$$?; \
 	  echo "$$out" | grep -v -E "^- (V e r i l a t i o n|Verilator:)|^$$"; exit $$st
 	$(call banner,$(C_OK),lint clean (verilator -Wall))
 
@@ -221,6 +234,7 @@ CLK_PS  := $(shell awk 'BEGIN{printf "%d", $(CLK_PERIOD_NS)*1000}')
 synth: $(RTL_SRCS) $(SYN_LIB)
 	@mkdir -p $(SYN_DIR)
 	$(Q)$(PYTHON) $(ROOT)/scripts/gen_yosys_script.py --out $(SYN_YS) --src $(RTL_SRCS) \
+	  $(RSQRT_YS_DEFINE) \
 	  $(addprefix --param ,$(pairs)) $(if $(filter 1,$(SYNTH_BB_SRAM)),--define RMSNORM_SRAM_BLACKBOX) \
 	  $(if $(SYN_LIB),--liberty $(SYN_LIB) --clock-ps $(CLK_PS)) $(SYN_TIE)
 	$(call banner,$(C_HEAD),running yosys -> $(SYN_DIR)/yosys.log)
