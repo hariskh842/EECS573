@@ -115,7 +115,9 @@ scripts/summarize_results.py --area /tmp/check.csv
 ```
 
 Note that the `sim`, `model` and `ppa` steps also rewrite the per-point files in
-`results/<point>/`; `git checkout results/` restores the checked-in versions. Clock and energy are
+`results/<point>/`; `git checkout results/` restores the checked-in versions.
+
+Clock and energy are
 pre-layout estimates from `scripts/ppa.py` (see [Synthesis and timing](#synthesis-and-timing)):
 use them to compare designs, not as sign-off numbers. SRAM energy is not included.
 
