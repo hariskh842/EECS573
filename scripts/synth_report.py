@@ -101,6 +101,29 @@ def parse_abc_delays(log_path):
     return delays
 
 
+def parse_sta(d):
+    """sta_summary.txt (+ total power from sta_power.rpt), or {} if STA was not run."""
+    path = os.path.join(d, "sta_summary.txt")
+    if not os.path.exists(path):
+        return {}
+    out = {}
+    for line in open(path):
+        k, _, v = line.partition(" ")
+        try:
+            out[k] = float(v)
+        except ValueError:
+            pass
+    rpt = os.path.join(d, "sta_power.rpt")
+    if os.path.exists(rpt):
+        for line in open(rpt):
+            if line.strip().startswith("Total"):
+                nums = re.findall(r"[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?", line)
+                if len(nums) >= 4:
+                    out["power_w"] = float(nums[3])   # internal, switching, leakage, total
+                break
+    return out
+
+
 def parse_ltp(path):
     if not os.path.exists(path):
         return None
@@ -116,6 +139,7 @@ def main():
     ap.add_argument("--tag", default="")
     ap.add_argument("--lib", default="")
     ap.add_argument("--color", choices=["auto", "always", "never"], default="auto")
+    ap.add_argument("--sta", action="store_true", help="also report OpenSTA results (make sta)")
     args = ap.parse_args()
 
     C.on = args.color == "always" or (args.color == "auto" and sys.stdout.isatty() and not os.environ.get("NO_COLOR"))
@@ -180,6 +204,27 @@ def main():
     else:
         print(C.warn("  no ABC delay found in yosys.log (generic-gate run or older Yosys)"))
     print(C.dim("  ABC estimate per module: no wires/clock tree; use STA for sign-off"))
+    sta = parse_sta(args.dir)
+    if sta:
+        print(C.head("-" * W))
+        print(C.bold("static timing / power (OpenSTA)"))
+        wns = sta.get("wns_ns")
+        if wns is not None and sta.get("period_ns"):
+            if sta.get("fmax_mhz"):          # bisection result from sta.tcl
+                fmax = sta["fmax_mhz"]
+            else:
+                fmax = 1000.0 / (sta["period_ns"] - wns) if sta["period_ns"] - wns > 0 else None
+            s = f"WNS {wns:+.3f} ns at {sta['period_ns']:g} ns"
+            print("  " + (C.ok(s + "  MET") if wns >= 0 else C.bad(s + "  VIOLATED")))
+            if fmax:
+                lim = "  (SRAM-limited)" if sta.get("sram_limited") else ""
+                print(f"  fmax (setup)             : " + C.bold(f"{fmax:.0f} MHz") + lim)
+                summary["sta_fmax_mhz"] = fmax
+            summary["sta_wns_ns"] = wns
+        if sta.get("power_w") is not None:
+            pw = sta["power_w"]
+            print(f"  total power (activity {sta.get('activity', '?')}): {pw * 1e3:.3f} mW")
+            summary["sta_power_w"] = pw
     print(C.head("=" * W))
 
     with open(os.path.join(args.dir, "summary.json"), "w") as f:

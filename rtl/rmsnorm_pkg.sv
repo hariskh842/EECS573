@@ -12,7 +12,7 @@ package rmsnorm_pkg;
   // Identification
   // ---------------------------------------------------------------------------
   // "RMS" + version byte
-  localparam logic [31:0] RmsnormId = 32'h524D_5301;
+  localparam logic [31:0] RmsnormId = 32'h524D_5302;
 
   // ---------------------------------------------------------------------------
   // APB register map (byte offsets, 32-bit registers, word aligned)
@@ -33,6 +33,10 @@ package rmsnorm_pkg;
   localparam logic [ApbAddrWidth-1:0] RegHwParams1 = 8'h2C; // RO  {log2(MaxLen), NrIters, LutAddrWidth, MantFrac}
   localparam logic [ApbAddrWidth-1:0] RegHwParams2 = 8'h30; // RO  {8'h0, YFrac, OutWidth, GammaWidth}
   localparam logic [ApbAddrWidth-1:0] RegId        = 8'h34; // RO  RmsnormId
+  localparam logic [ApbAddrWidth-1:0] RegStatCfg   = 8'h38; // RW  [4:0] log2 subsampling stride
+  localparam logic [ApbAddrWidth-1:0] RegStatLen   = 8'h3C; // RW  elements used for statistics (0 = all)
+  localparam logic [ApbAddrWidth-1:0] RegHwParams3 = 8'h40; // RO  {GammaEn, SqDrop, NumBufs, Lanes, RsqrtImpl}
+  localparam logic [ApbAddrWidth-1:0] RegHwParams4 = 8'h44; // RO  {24'h0, PwlAddrWidth}
 
   // CTRL bits
   localparam int CtrlStartBit = 0; // write 1 to launch a job (self clearing)

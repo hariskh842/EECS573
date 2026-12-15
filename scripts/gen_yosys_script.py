@@ -24,6 +24,9 @@ def main():
     ap.add_argument("--tie-cell", default="", help="'CELL HI_PORT LO_PORT' for constant ties")
     ap.add_argument("--abc-driver", default="", help="driving cell for ABC timing (enables -constr)")
     ap.add_argument("--abc-load", type=float, default=0.005, help="output load for ABC timing, liberty cap units")
+    ap.add_argument("--goal", choices=("area", "speed"), default="area",
+                    help="area: default Yosys arithmetic (ripple-carry adders, array multipliers); "
+                         "speed: Booth multipliers + Kogge-Stone carry networks, for timing-driven runs")
     args = ap.parse_args()
 
     out_dir = os.path.dirname(os.path.abspath(args.out))
@@ -36,7 +39,16 @@ def main():
         s.append(f"read_liberty -lib {lib}")
     s.append(f"read_verilog -sv {defines} {' '.join(args.src)}")
     s.append(f"hierarchy -check -top {args.top} {chparams}")
-    s.append(f"synth -top {args.top}")
+    if args.goal == "speed":
+        # Fast arithmetic: Booth-encoded multipliers with an adder tree (-booth)
+        # and parallel-prefix (Kogge-Stone) carry networks instead of ripple
+        # carry. The techmap runs before synth's own fine-grained mapping so the
+        # Kogge-Stone $lcu implementation (_80_) wins over the default (_90_).
+        s.append(f"synth -top {args.top} -booth -run begin:fine")
+        s.append("techmap -map +/techmap.v -map +/choices/kogge-stone.v")
+        s.append(f"synth -top {args.top} -booth -run fine:")
+    else:
+        s.append(f"synth -top {args.top}")
     if lib:
         s.append(f"dfflibmap -liberty {lib}")
         abc = f"abc -liberty {lib}" + (f" -D {args.clock_ps}" if args.clock_ps > 0 else "")

@@ -21,6 +21,13 @@ module rmsnorm_top #(
   parameter int YFrac        = 15,   // rsqrt result fraction bits
   parameter int LutAddrWidth = 6,    // rsqrt seed LUT index bits
   parameter int NrIters      = 1,    // Newton-Raphson iterations
+  // Design-space axes (see README)
+  parameter int RsqrtImpl    = 0,    // 0 LUT+NR, 1 FISR+NR, 2 PWL, 3 bit-serial
+  parameter int PwlAddrWidth = 5,    // PWL segment index bits
+  parameter int GammaEn      = 1,    // 0 = gamma folded into the next layer
+  parameter int Lanes        = 1,    // elements per cycle (power of two)
+  parameter int NumBufs      = 1,    // 1 = serialized, 2 = double-buffered rows
+  parameter int SqDrop       = 0,    // LSBs dropped before squaring
   // Derived - do not override
   parameter int PAddrWidth   = rmsnorm_pkg::ApbAddrWidth
 ) (
@@ -41,13 +48,13 @@ module rmsnorm_top #(
   // Input vector stream
   input  logic                  s_axis_tvalid_i,
   output logic                  s_axis_tready_o,
-  input  logic [DataWidth-1:0]  s_axis_tdata_i,
+  input  logic [Lanes*DataWidth-1:0] s_axis_tdata_i,
   input  logic                  s_axis_tlast_i,
 
   // Output vector stream
   output logic                  m_axis_tvalid_o,
   input  logic                  m_axis_tready_i,
-  output logic [OutWidth-1:0]   m_axis_tdata_o,
+  output logic [Lanes*OutWidth-1:0]  m_axis_tdata_o,
   output logic                  m_axis_tlast_o
 );
 
@@ -59,6 +66,8 @@ module rmsnorm_top #(
   localparam logic [31:0] HwParams0 = {8'(MsFrac), 8'(OutFrac), 8'(GammaFrac), 8'(DataWidth)};
   localparam logic [31:0] HwParams1 = {8'(AddrWidth), 8'(NrIters), 8'(LutAddrWidth), 8'(MantFrac)};
   localparam logic [31:0] HwParams2 = {8'd0, 8'(YFrac), 8'(OutWidth), 8'(GammaWidth)};
+  localparam logic [31:0] HwParams3 = {3'd0, 1'(GammaEn), 4'(SqDrop), 8'(NumBufs), 8'(Lanes), 8'(RsqrtImpl)};
+  localparam logic [31:0] HwParams4 = {24'd0, 8'(PwlAddrWidth)};
 
   // ---------------------------------------------------------------------------
   // Interconnect
@@ -68,6 +77,8 @@ module rmsnorm_top #(
   logic [31:0]           inv_len;
   logic [31:0]           eps;
   logic [31:0]           num_rows;
+  logic [4:0]            stat_stride;
+  logic [LenWidth-1:0]   stat_len;
   logic                  gamma_we;
   logic [AddrWidth-1:0]  gamma_waddr;
   logic [GammaWidth-1:0] gamma_wdata;
@@ -87,9 +98,13 @@ module rmsnorm_top #(
   rmsnorm_csr #(
     .MaxLen     (MaxLen),
     .GammaWidth (GammaWidth),
+    .Lanes      (Lanes),
+    .GammaEn    (GammaEn),
     .HwParams0  (HwParams0),
     .HwParams1  (HwParams1),
-    .HwParams2  (HwParams2)
+    .HwParams2  (HwParams2),
+    .HwParams3  (HwParams3),
+    .HwParams4  (HwParams4)
   ) u_csr (
     .clk_i         (clk_i),
     .rst_ni        (rst_ni),
@@ -107,6 +122,8 @@ module rmsnorm_top #(
     .inv_len_o     (inv_len),
     .eps_o         (eps),
     .num_rows_o    (num_rows),
+    .stat_stride_o (stat_stride),
+    .stat_len_o    (stat_len),
     .gamma_we_o    (gamma_we),
     .gamma_waddr_o (gamma_waddr),
     .gamma_wdata_o (gamma_wdata),
@@ -131,7 +148,13 @@ module rmsnorm_top #(
     .MantFrac     (MantFrac),
     .YFrac        (YFrac),
     .LutAddrWidth (LutAddrWidth),
-    .NrIters      (NrIters)
+    .NrIters      (NrIters),
+    .RsqrtImpl    (RsqrtImpl),
+    .PwlAddrWidth (PwlAddrWidth),
+    .Lanes        (Lanes),
+    .NumBufs      (NumBufs),
+    .GammaEn      (GammaEn),
+    .SqDrop       (SqDrop)
   ) u_core (
     .clk_i           (clk_i),
     .rst_ni          (rst_ni),
@@ -140,6 +163,8 @@ module rmsnorm_top #(
     .inv_len_i       (inv_len),
     .eps_i           (eps),
     .num_rows_i      (num_rows),
+    .stat_stride_i   (stat_stride),
+    .stat_len_i      (stat_len),
     .gamma_we_i      (gamma_we),
     .gamma_waddr_i   (gamma_waddr),
     .gamma_wdata_i   (gamma_wdata),

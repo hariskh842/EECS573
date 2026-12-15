@@ -8,16 +8,21 @@
 //   * access to an unmapped / misaligned address
 //   * write to a read-only register
 //   * write to a configuration register or gamma memory while BUSY
-//   * START while BUSY, or START with VEC_LEN outside [1, MaxLen] or NUM_ROWS == 0
-//   * GAMMA_DATA write with GAMMA_IDX >= MaxLen
+//   * START while BUSY, or START with VEC_LEN outside [1, MaxLen], VEC_LEN not a
+//     multiple of Lanes, or NUM_ROWS == 0
+//   * GAMMA_DATA write with GAMMA_IDX >= MaxLen, or when GammaEn == 0
 // -----------------------------------------------------------------------------
 
 module rmsnorm_csr #(
   parameter int          MaxLen     = 1024,
   parameter int          GammaWidth = 16,
+  parameter int          Lanes      = 1,
+  parameter int          GammaEn    = 1,
   parameter logic [31:0] HwParams0  = 32'h0,
   parameter logic [31:0] HwParams1  = 32'h0,
   parameter logic [31:0] HwParams2  = 32'h0,
+  parameter logic [31:0] HwParams3  = 32'h0,
+  parameter logic [31:0] HwParams4  = 32'h0,
   // Derived - do not override
   parameter int          LenWidth   = $clog2(MaxLen + 1),
   parameter int          AddrWidth  = $clog2(MaxLen),
@@ -45,6 +50,8 @@ module rmsnorm_csr #(
   output logic [31:0]           inv_len_o,
   output logic [31:0]           eps_o,
   output logic [31:0]           num_rows_o,
+  output logic [4:0]            stat_stride_o,
+  output logic [LenWidth-1:0]   stat_len_o,
 
   // Gamma write port to core
   output logic                  gamma_we_o,
@@ -70,6 +77,8 @@ module rmsnorm_csr #(
   logic [31:0]         inv_len_q;
   logic [31:0]         eps_q;
   logic [31:0]         num_rows_q;
+  logic [4:0]          stat_stride_q;
+  logic [LenWidth-1:0] stat_len_q;
   logic [LenWidth-1:0] gamma_idx_q;
   logic                gamma_we_q;
   logic [AddrWidth-1:0]  gamma_waddr_q;
@@ -88,6 +97,7 @@ module rmsnorm_csr #(
 
   assign cfg_valid  = (vec_len_q != '0) &&
                       (vec_len_q <= LenWidth'(MaxLen)) &&
+                      ((vec_len_q & LenWidth'(Lanes - 1)) == '0) &&
                       (num_rows_q != 32'd0);
 
   always_comb begin
@@ -125,7 +135,7 @@ module rmsnorm_csr #(
       end
       rmsnorm_pkg::RegGammaData: begin
         // write-only; reads return 0
-        if (pwrite_i && (busy_i || (gamma_idx_q >= LenWidth'(MaxLen)))) slverr = 1'b1;
+        if (pwrite_i && (busy_i || (GammaEn == 0) || (gamma_idx_q >= LenWidth'(MaxLen)))) slverr = 1'b1;
       end
       rmsnorm_pkg::RegCycles: begin
         rdata = cycles_i;
@@ -151,6 +161,22 @@ module rmsnorm_csr #(
         rdata = rmsnorm_pkg::RmsnormId;
         if (pwrite_i) slverr = 1'b1;
       end
+      rmsnorm_pkg::RegStatCfg: begin
+        rdata = 32'(stat_stride_q);
+        if (pwrite_i && busy_i) slverr = 1'b1;
+      end
+      rmsnorm_pkg::RegStatLen: begin
+        rdata = 32'(stat_len_q);
+        if (pwrite_i && busy_i) slverr = 1'b1;
+      end
+      rmsnorm_pkg::RegHwParams3: begin
+        rdata = HwParams3;
+        if (pwrite_i) slverr = 1'b1;
+      end
+      rmsnorm_pkg::RegHwParams4: begin
+        rdata = HwParams4;
+        if (pwrite_i) slverr = 1'b1;
+      end
       default: slverr = 1'b1;
     endcase
   end
@@ -171,6 +197,8 @@ module rmsnorm_csr #(
       inv_len_q     <= '0;
       eps_q         <= '0;
       num_rows_q    <= 32'd1;
+      stat_stride_q <= '0;
+      stat_len_q    <= '0;
       gamma_idx_q   <= '0;
       gamma_we_q    <= 1'b0;
       gamma_waddr_q <= '0;
@@ -191,6 +219,8 @@ module rmsnorm_csr #(
           rmsnorm_pkg::RegInvLen:   inv_len_q   <= pwdata_i;
           rmsnorm_pkg::RegEps:      eps_q       <= pwdata_i;
           rmsnorm_pkg::RegNumRows:  num_rows_q  <= pwdata_i;
+          rmsnorm_pkg::RegStatCfg:  stat_stride_q <= pwdata_i[4:0];
+          rmsnorm_pkg::RegStatLen:  stat_len_q    <= pwdata_i[LenWidth-1:0];
           rmsnorm_pkg::RegGammaIdx: gamma_idx_q <= pwdata_i[LenWidth-1:0];
           rmsnorm_pkg::RegGammaData: begin
             gamma_we_q    <= 1'b1;
@@ -228,6 +258,8 @@ module rmsnorm_csr #(
   assign inv_len_o     = inv_len_q;
   assign eps_o         = eps_q;
   assign num_rows_o    = num_rows_q;
+  assign stat_stride_o = stat_stride_q;
+  assign stat_len_o    = stat_len_q;
 
   assign gamma_we_o    = gamma_we_q;
   assign gamma_waddr_o = gamma_waddr_q;

@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "Vrmsnorm_top.h"
+#include "port_bits.h"
 #include "verilated.h"
 #if VM_TRACE
 #include "verilated_vcd_c.h"
@@ -98,7 +99,7 @@ class Sim {
     dut_->paddr_i = 0;
     dut_->pwdata_i = 0;
     dut_->s_axis_tvalid_i = 0;
-    dut_->s_axis_tdata_i = 0;
+    set_port(dut_->s_axis_tdata_i, std::vector<uint32_t>{});
     dut_->s_axis_tlast_i = 0;
     dut_->m_axis_tready_i = 0;
   }

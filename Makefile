@@ -11,6 +11,7 @@
 #   make synth        Yosys synthesis to sky130hd: area (um^2) + logic depth
 #                     (LIBERTY=none for generic gates, CLK_PERIOD_NS=10)
 #   make synth-report re-print area/depth of the last synth for this config
+#   make sta          optional: OpenSTA timing + vectorless power on the netlist
 #   make show-config  print the active configuration
 #   V=1               show full tool command lines;  NO_COLOR=1 disables colors
 #   make clean
@@ -50,10 +51,25 @@ LUT_ADDR_WIDTH ?= 6
 NR_ITERS       ?= 1
 LUT_POLICY     ?= mid
 
+# ---- design-space axes (see README "Design space") ---------------------------
+#   RSQRT_IMPL     0 LUT+NR | 1 fast-inv-sqrt+NR | 2 piecewise-linear | 3 bit-serial
+#   PWL_ADDR_WIDTH PWL segment index bits (2^n slots, 3/4 used)
+#   GAMMA_EN       0 = gamma folded into the next layer (no gamma memory/multiplier)
+#   LANES          elements per cycle (1, 2, 4, 8)
+#   NUM_BUFS       1 = serialized load/normalize, 2 = double-buffered (rows overlap)
+#   SQ_DROP        LSBs dropped from x before squaring (reduced-precision statistics)
+RSQRT_IMPL     ?= 0
+PWL_ADDR_WIDTH ?= 5
+GAMMA_EN       ?= 1
+LANES          ?= 1
+NUM_BUFS       ?= 1
+SQ_DROP        ?= 0
+
 # ---- testbench-only ---------------------------------------------------------
 IN_FRAC        ?= 8
 SEED           ?= 1
 RUN_ARGS       ?=
+MODEL_ARGS     ?=
 
 # ---- tools ------------------------------------------------------------------
 VERILATOR ?= verilator
@@ -80,10 +96,14 @@ SKY130_TIE     = sky130_fd_sc_hd__conb_1 HI LO
 #                report focuses on the datapath (0 = synthesise them into flops)
 LIBERTY       ?= $(SKY130_LIB)
 CLK_PERIOD_NS ?= 10
+# SYN_GOAL: area  = default Yosys arithmetic (ripple adders), area-oriented
+#           speed = Booth multipliers + Kogge-Stone adders; use with a tight
+#                   CLK_PERIOD_NS (e.g. 5) so ABC maps, buffers and sizes for delay
+SYN_GOAL ?= area
 SYNTH_BB_SRAM ?= 1
 
 # -----------------------------------------------------------------------------
-CFG_TAG := dw$(DATA_WIDTH)_gw$(GAMMA_WIDTH)gf$(GAMMA_FRAC)_ow$(OUT_WIDTH)of$(OUT_FRAC)_len$(MAX_LEN)_ms$(MS_FRAC)_mf$(MANT_FRAC)_yf$(Y_FRAC)_lut$(LUT_ADDR_WIDTH)$(LUT_POLICY)_nr$(NR_ITERS)
+CFG_TAG := dw$(DATA_WIDTH)_gw$(GAMMA_WIDTH)gf$(GAMMA_FRAC)_ow$(OUT_WIDTH)of$(OUT_FRAC)_len$(MAX_LEN)_ms$(MS_FRAC)_mf$(MANT_FRAC)_yf$(Y_FRAC)_lut$(LUT_ADDR_WIDTH)$(LUT_POLICY)_nr$(NR_ITERS)_rs$(RSQRT_IMPL)p$(PWL_ADDR_WIDTH)_g$(GAMMA_EN)_l$(LANES)b$(NUM_BUFS)_sq$(SQ_DROP)
 ROOT    := $(abspath .)
 BUILD   := $(ROOT)/build/$(CFG_TAG)
 GEN     := $(BUILD)/gen
@@ -91,6 +111,10 @@ GEN     := $(BUILD)/gen
 RTL_SRCS := \
   $(ROOT)/rtl/rmsnorm_pkg.sv \
   $(GEN)/rmsnorm_rsqrt_lut.sv \
+  $(GEN)/rmsnorm_rsqrt_pwl.sv \
+  $(ROOT)/rtl/rmsnorm_rsqrt_nr.sv \
+  $(ROOT)/rtl/rmsnorm_rsqrt_pwl_eng.sv \
+  $(ROOT)/rtl/rmsnorm_rsqrt_serial.sv \
   $(ROOT)/rtl/rmsnorm_rsqrt.sv \
   $(ROOT)/rtl/rmsnorm_sram.sv \
   $(ROOT)/rtl/rmsnorm_csr.sv \
@@ -100,8 +124,10 @@ RTL_SRCS := \
 TB_SRCS := $(ROOT)/tb/tb_main.cpp
 TB_HDRS := $(wildcard $(ROOT)/tb/*.h) $(wildcard $(ROOT)/model/*.h)
 
-PARAM_NAMES := DataWidth GammaWidth GammaFrac OutWidth OutFrac MaxLen MsFrac MantFrac YFrac LutAddrWidth NrIters
-PARAM_VALS  := $(DATA_WIDTH) $(GAMMA_WIDTH) $(GAMMA_FRAC) $(OUT_WIDTH) $(OUT_FRAC) $(MAX_LEN) $(MS_FRAC) $(MANT_FRAC) $(Y_FRAC) $(LUT_ADDR_WIDTH) $(NR_ITERS)
+PARAM_NAMES := DataWidth GammaWidth GammaFrac OutWidth OutFrac MaxLen MsFrac MantFrac YFrac LutAddrWidth NrIters \
+               RsqrtImpl PwlAddrWidth GammaEn Lanes NumBufs SqDrop
+PARAM_VALS  := $(DATA_WIDTH) $(GAMMA_WIDTH) $(GAMMA_FRAC) $(OUT_WIDTH) $(OUT_FRAC) $(MAX_LEN) $(MS_FRAC) $(MANT_FRAC) $(Y_FRAC) $(LUT_ADDR_WIDTH) $(NR_ITERS) \
+               $(RSQRT_IMPL) $(PWL_ADDR_WIDTH) $(GAMMA_EN) $(LANES) $(NUM_BUFS) $(SQ_DROP)
 pairs = $(join $(addsuffix =,$(PARAM_NAMES)),$(PARAM_VALS))
 
 VL_PARAMS := $(addprefix -G,$(pairs))
@@ -110,7 +136,9 @@ CFG_DEFINES := \
   -DCFG_DATA_WIDTH=$(DATA_WIDTH) -DCFG_GAMMA_WIDTH=$(GAMMA_WIDTH) -DCFG_GAMMA_FRAC=$(GAMMA_FRAC) \
   -DCFG_OUT_WIDTH=$(OUT_WIDTH) -DCFG_OUT_FRAC=$(OUT_FRAC) -DCFG_MAX_LEN=$(MAX_LEN) \
   -DCFG_MS_FRAC=$(MS_FRAC) -DCFG_MANT_FRAC=$(MANT_FRAC) -DCFG_Y_FRAC=$(Y_FRAC) \
-  -DCFG_LUT_ADDR_WIDTH=$(LUT_ADDR_WIDTH) -DCFG_NR_ITERS=$(NR_ITERS) -DCFG_IN_FRAC=$(IN_FRAC)
+  -DCFG_LUT_ADDR_WIDTH=$(LUT_ADDR_WIDTH) -DCFG_NR_ITERS=$(NR_ITERS) -DCFG_IN_FRAC=$(IN_FRAC) \
+  -DCFG_RSQRT_IMPL=$(RSQRT_IMPL) -DCFG_PWL_ADDR_WIDTH=$(PWL_ADDR_WIDTH) -DCFG_GAMMA_EN=$(GAMMA_EN) \
+  -DCFG_LANES=$(LANES) -DCFG_NUM_BUFS=$(NUM_BUFS) -DCFG_SQ_DROP=$(SQ_DROP)
 
 CXX_INC := -I$(ROOT)/tb -I$(ROOT)/model -I$(GEN)
 
@@ -119,7 +147,7 @@ VL_FLAGS := --cc --exe --build -j $(NPROC) --top-module rmsnorm_top \
   -Wno-fatal \
   -CFLAGS "-O2 $(CFG_DEFINES) $(CXX_INC)"
 
-.PHONY: all flow sim run trace lint model synth synth-report pdk show-config clean clean-pdk lut
+.PHONY: all flow sim run trace lint model model-dump synth synth-report sta ppa pdk show-config clean clean-pdk lut
 
 all: flow
 
@@ -149,8 +177,9 @@ show-config:
 # ---- generated LUT ----------------------------------------------------------
 lut: $(GEN)/rmsnorm_rsqrt_lut.sv
 
-$(GEN)/rmsnorm_rsqrt_lut.sv $(GEN)/rmsnorm_rsqrt_lut.h: $(ROOT)/scripts/gen_rsqrt_lut.py
-	$(PYTHON) $< --addr-width $(LUT_ADDR_WIDTH) --y-frac $(Y_FRAC) --policy $(LUT_POLICY) --out-dir $(GEN)
+$(GEN)/rmsnorm_rsqrt_lut.sv $(GEN)/rmsnorm_rsqrt_pwl.sv $(GEN)/rmsnorm_rsqrt_lut.h: $(ROOT)/scripts/gen_rsqrt_tables.py
+	$(Q)$(PYTHON) $< --addr-width $(LUT_ADDR_WIDTH) --y-frac $(Y_FRAC) --policy $(LUT_POLICY) \
+	  --pwl-addr-width $(PWL_ADDR_WIDTH) --out-dir $(GEN)
 
 # ---- Verilator --------------------------------------------------------------
 SIM_BIN   := $(BUILD)/obj/Vrmsnorm_top
@@ -182,7 +211,7 @@ lint: $(GEN)/rmsnorm_rsqrt_lut.sv
 MODEL_BIN := $(BUILD)/model_sweep
 
 model: $(MODEL_BIN)
-	$(MODEL_BIN) --seed=$(SEED) --csv=$(BUILD)/model_sweep.csv
+	$(MODEL_BIN) --seed=$(SEED) --csv=$(BUILD)/model_sweep.csv --rsqrt-csv=$(BUILD)/rsqrt_curve.csv $(MODEL_ARGS)
 
 $(MODEL_BIN): $(ROOT)/model/model_sweep.cpp $(wildcard $(ROOT)/model/*.h) $(GEN)/rmsnorm_rsqrt_lut.h
 	$(CXX) -O2 -std=c++17 -Wall -Wextra $(CFG_DEFINES) $(CXX_INC) $< -o $@
@@ -197,6 +226,15 @@ $(SKY130_LIB): $(SKY130_LIB_SRC) $(ROOT)/scripts/mark_dont_use.py
 	@mkdir -p $(dir $@)
 	$(Q)$(PYTHON) $(ROOT)/scripts/mark_dont_use.py --in $< --out $@ \
 	  --pattern 'sky130_fd_sc_hd__probe' --pattern 'sky130_fd_sc_hd__lpflow_'
+
+# C++ model test vectors (used by scripts/llm/check_model.py)
+DUMP_BIN := $(BUILD)/model_dump
+
+model-dump: $(DUMP_BIN)
+	$(Q)$(DUMP_BIN) --out=$(BUILD)/model_dump.txt
+
+$(DUMP_BIN): $(ROOT)/model/model_dump.cpp $(wildcard $(ROOT)/model/*.h) $(GEN)/rmsnorm_rsqrt_lut.h
+	$(Q)$(CXX) -O2 -std=c++17 -Wall -Wextra $(CFG_DEFINES) $(CXX_INC) $< -o $@
 
 # ---- Yosys ------------------------------------------------------------------
 ifeq ($(LIBERTY),none)
@@ -214,7 +252,7 @@ else
   LIB_DESC := $(notdir $(LIBERTY))  target $(CLK_PERIOD_NS) ns
 endif
 
-SYN_DIR := $(BUILD)/synth_$(LIB_TAG)
+SYN_DIR := $(BUILD)/synth_$(LIB_TAG)$(if $(filter speed,$(SYN_GOAL)),_speed)
 SYN_YS  := $(SYN_DIR)/synth.ys
 CLK_PS  := $(shell awk 'BEGIN{printf "%d", $(CLK_PERIOD_NS)*1000}')
 
@@ -222,7 +260,7 @@ synth: $(RTL_SRCS) $(SYN_LIB)
 	@mkdir -p $(SYN_DIR)
 	$(Q)$(PYTHON) $(ROOT)/scripts/gen_yosys_script.py --out $(SYN_YS) --src $(RTL_SRCS) \
 	  $(addprefix --param ,$(pairs)) $(if $(filter 1,$(SYNTH_BB_SRAM)),--define RMSNORM_SRAM_BLACKBOX) \
-	  $(if $(SYN_LIB),--liberty $(SYN_LIB) --clock-ps $(CLK_PS)) $(SYN_TIE)
+	  $(if $(SYN_LIB),--liberty $(SYN_LIB) --clock-ps $(CLK_PS)) $(SYN_TIE) --goal $(SYN_GOAL)
 	$(call banner,$(C_HEAD),running yosys -> $(SYN_DIR)/yosys.log)
 	$(Q)$(YOSYS) -q -l $(SYN_DIR)/yosys.log -s $(SYN_YS) || { echo "yosys failed - see $(SYN_DIR)/yosys.log"; exit 1; }
 	@$(MAKE) --no-print-directory synth-report
@@ -231,6 +269,37 @@ synth: $(RTL_SRCS) $(SYN_LIB)
 synth-report:
 	@$(PYTHON) $(ROOT)/scripts/synth_report.py --dir $(SYN_DIR) --clock-ns $(if $(SYN_LIB),$(CLK_PERIOD_NS),0) \
 	  --tag $(CFG_TAG) --lib "$(LIB_DESC)"
+
+# ---- OpenSTA (optional) -------------------------------------------------------
+# Timing (fmax by period bisection) and vectorless power of the synthesized
+# netlist, with the SRAM black boxes replaced by OpenRAM-derived timing stubs
+# (scripts/sta_netlist.py). Uses a native OpenSTA `sta` if on PATH, otherwise
+# the OpenROAD Docker image via scripts/sta_docker.sh (needs Docker running).
+STA_CMD      ?= $(if $(shell command -v sta 2>/dev/null),sta -exit,$(ROOT)/scripts/sta_docker.sh)
+STA_ACTIVITY ?= 0.1
+
+sta:
+	@if [ ! -s $(SYN_DIR)/netlist.v ]; then echo "no netlist - run 'make synth' first"; exit 1; fi
+	$(call banner,$(C_HEAD),running STA -> $(SYN_DIR)/sta_*.rpt)
+	$(Q)$(PYTHON) $(ROOT)/scripts/sta_netlist.py $(SYN_DIR)/netlist.v $(SYN_DIR)/netlist_sta.v $(SYN_DIR)/sram_stub.lib
+	$(Q)STA_LIB=$(abspath $(SYN_LIB)) STA_SRAM_LIB=$(abspath $(SYN_DIR)/sram_stub.lib) \
+	  STA_NETLIST=$(abspath $(SYN_DIR)/netlist_sta.v) STA_PERIOD=$(CLK_PERIOD_NS) STA_OUT=$(abspath $(SYN_DIR)) \
+	  STA_ACT=$(STA_ACTIVITY) $(STA_CMD) $(ROOT)/scripts/sta.tcl > $(SYN_DIR)/sta.log 2>&1 || \
+	  { tail -20 $(SYN_DIR)/sta.log; echo "STA failed - see $(SYN_DIR)/sta.log"; exit 1; }
+	@$(PYTHON) $(ROOT)/scripts/synth_report.py --dir $(SYN_DIR) --clock-ns $(CLK_PERIOD_NS) --tag $(CFG_TAG) \
+	  --lib "$(LIB_DESC)" --sta
+
+# Timing + power without OpenSTA: scripts/ppa.py, a small NLDM static timing /
+# vectorless power analyzer over the same liberty file and netlist (SRAMs get
+# OpenRAM sky130 timing). Writes $(SYN_DIR)/ppa.json and ppa_timing.rpt.
+PPA_ACTIVITY ?= 0.1
+PPA_FREQ_MHZ ?= 100
+
+ppa:
+	@if [ ! -s $(SYN_DIR)/netlist.v ]; then echo "no netlist - run 'make synth' first"; exit 1; fi
+	$(call banner,$(C_HEAD),timing + power -> $(SYN_DIR)/ppa.json)
+	$(Q)$(PYTHON) $(ROOT)/scripts/ppa.py --lib $(SYN_LIB) --netlist $(SYN_DIR)/netlist.v \
+	  --activity $(PPA_ACTIVITY) --freq-mhz $(PPA_FREQ_MHZ) --out $(SYN_DIR)
 
 clean:
 	rm -rf build
