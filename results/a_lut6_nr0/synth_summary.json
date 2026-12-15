@@ -1,0 +1,48 @@
+{
+  "modules": {
+    "rmsnorm_rsqrt": {
+      "cells": 518,
+      "area": 5285.0688,
+      "flops": 91,
+      "srams": 0
+    },
+    "rmsnorm_rsqrt_lut": {
+      "cells": 140,
+      "area": 721.9424,
+      "flops": 0,
+      "srams": 0
+    },
+    "rmsnorm_top": {
+      "cells": 1,
+      "area": 3.7536,
+      "flops": 0,
+      "srams": 0
+    },
+    "rmsnorm_csr": {
+      "cells": 628,
+      "area": 7634.8224,
+      "flops": 165,
+      "srams": 0
+    },
+    "rmsnorm_core": {
+      "cells": 12473,
+      "area": 90088.9024,
+      "flops": 465,
+      "srams": 2
+    },
+    "rmsnorm_rsqrt_nr": {
+      "cells": 50,
+      "area": 770.7392,
+      "flops": 23,
+      "srams": 0
+    }
+  },
+  "area_um2": 104505.2288,
+  "cells": 13810,
+  "flops": 744,
+  "ltp": 90,
+  "crit_comb_ns": 0.98337,
+  "fmax_mhz": 674.1406392201542,
+  "slack_ns": 3.51663,
+  "crit_module": "rmsnorm_top"
+}
