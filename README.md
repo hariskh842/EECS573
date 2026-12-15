@@ -104,14 +104,18 @@ test rows are drawn with the C++ standard library's distributions, which differ
 between libstdc++ (Linux) and libc++ (macOS): the macOS re-run gives 71.2 dB and
 33.1 dB as in the tables, and 9.5 dB instead of 9.3 dB for half-row statistics on
 outlier rows. Areas, clock and energy come from synthesis and can shift slightly
-with the Yosys/ABC version (the re-run's baseline logic area is 131.7k µm² vs
-132.2k µm² in `results/points.csv`); the conclusions rest on the ratios above.
+with the Yosys/ABC version. For the baseline, the macOS re-run gives 131.7k µm²
+logic vs 132.2k µm² in `results/points.csv`, and in the timing-driven run 75 MHz
+and 138 pJ per element vs 71 MHz and 137 pJ in `results/points_speed.csv`, within
+the 66–78 MHz spread that synthesis noise produces across our designs. The
+conclusions rest on the ratios above.
 
-A quick check of one point (about a minute after `make pdk`):
+A quick check of the baseline in both runs (about three minutes after `make pdk`):
 
 ```bash
 scripts/run_points.py --points base --steps sim,synth,model --out /tmp/check.csv
-scripts/summarize_results.py --area /tmp/check.csv
+scripts/run_points.py --points base --goal speed --steps sim,synth,ppa --out /tmp/speed.csv
+scripts/summarize_results.py --area /tmp/check.csv --speed /tmp/speed.csv
 ```
 
 Note that the `sim`, `model` and `ppa` steps also rewrite the per-point files in
