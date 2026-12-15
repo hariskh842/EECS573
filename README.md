@@ -17,7 +17,7 @@ y_i = gamma_i * x_i / sqrt( mean(x^2) + eps )
 
 ## Quick start
 
-Prerequisites: Verilator ≥ 5.0, Yosys ≥ 0.30, Python 3 with `numpy`, and a
+Prerequisites: Verilator ≥ 5.0, Yosys ≥ 0.30 (we used Verilator 5.036 and Yosys 0.70), Python 3 with `numpy`, and a
 C++17 compiler. Optional: OpenSTA or
 OpenROAD for timing/power, and `torch transformers datasets` for the LLM experiments.
 
@@ -97,9 +97,25 @@ Expected headline numbers (`scripts/summarize_results.py` on the checked-in tabl
 | Clock over all 22 designs (timing-driven) | 66.2 – 77.5 MHz |
 | Energy per element, baseline → 8 lanes + 2 buffers | 137.2 → 24.7 pJ |
 
-Cycles and accuracy are exact and should match bit for bit. Areas, clock and
+Our results were produced with **Verilator 5.036** and **Yosys 0.70** on Linux.
+Cycle counts are exact and match on any machine. Accuracy can differ by a few
+tenths of a dB on another platform, because the random test rows are drawn with
+the C++ standard library's distributions, which differ between libstdc++ (Linux)
+and libc++ (macOS): on macOS the baseline reproduces 71.2 dB and 33.1 dB, and
+9.5 dB instead of 9.3 dB for half-row statistics on outlier rows. Areas, clock and
 energy come from synthesis and can differ by a few percent with other Yosys/ABC
-versions; the conclusions rest on the ratios above. Clock and energy are
+versions (the baseline's logic area is 131.7k µm² on macOS vs 132.2k µm² here);
+the conclusions rest on the ratios above.
+
+A quick check of one point (about a minute after `make pdk`):
+
+```bash
+scripts/run_points.py --points base --steps sim,synth,model --out /tmp/check.csv
+scripts/summarize_results.py --area /tmp/check.csv
+```
+
+Note that the `sim`, `model` and `ppa` steps also rewrite the per-point files in
+`results/<point>/`; `git checkout results/` restores the checked-in versions. Clock and energy are
 pre-layout estimates from `scripts/ppa.py` (see [Synthesis and timing](#synthesis-and-timing)):
 use them to compare designs, not as sign-off numbers. SRAM energy is not included.
 
